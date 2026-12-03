@@ -5,6 +5,19 @@ import searchIcon from "../assets/svg/mdi_magnify.svg";
 import SearchLoader from "../components/SearchLoader";
 import { searchCountriesByName } from "../api/countries";
 
+const SEARCH_DEBOUNCE_MS = 250;
+
+function getSearchErrorMessage(err) {
+  const status = err?.response?.status ?? err?.status;
+  if (status === 503) {
+    return "Server API key is not configured.";
+  }
+  if (status === 429) {
+    return "Rate limit reached. Please try again shortly.";
+  }
+  return "Data not found";
+}
+
 const Homepage = () => {
   const navigate = useNavigate();
   const [search, setSearch] = useState("");
@@ -20,26 +33,32 @@ const Homepage = () => {
     }
 
     const controller = new AbortController();
-
-    searchCountriesByName(trimmedSearch, controller.signal)
-      .then((countryData) => {
-        setCountries(countryData);
-        setError(countryData.length === 0 ? "Data not found" : null);
-      })
-      .catch((err) => {
-        if (axios.isCancel(err) || err.name === "CanceledError") {
-          return;
-        }
-        setCountries([]);
-        setError("Data not found");
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setLoading(false);
-        }
-      });
+    const timerId = setTimeout(() => {
+      searchCountriesByName(trimmedSearch, controller.signal)
+        .then((countryData) => {
+          setCountries(countryData);
+          setError(countryData.length === 0 ? "Data not found" : null);
+        })
+        .catch((err) => {
+          if (
+            axios.isCancel(err) ||
+            err?.name === "CanceledError" ||
+            err?.name === "AbortError"
+          ) {
+            return;
+          }
+          setCountries([]);
+          setError(getSearchErrorMessage(err));
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) {
+            setLoading(false);
+          }
+        });
+    }, SEARCH_DEBOUNCE_MS);
 
     return () => {
+      clearTimeout(timerId);
       controller.abort();
     };
   }, [trimmedSearch]);
@@ -96,9 +115,9 @@ const Homepage = () => {
                   <button
                     type="button"
                     className="w-full text-left cursor-pointer px-4 py-3 hover:bg-violet-50 transition-all duration-200"
-                    onClick={() => handleCountryClick(country.name.common)}
+                    onClick={() => handleCountryClick(country.name)}
                   >
-                    {country.name.common}
+                    {country.name}
                   </button>
                 </li>
               ))}

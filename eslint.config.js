@@ -7,7 +7,7 @@ import { defineConfig, globalIgnores } from "eslint/config";
 export default defineConfig([
   globalIgnores(["dist", "build"]),
   {
-    files: ["**/*.{js,jsx}"],
+    files: ["src/**/*.{js,jsx}"],
     extends: [
       js.configs.recommended,
       reactHooks.configs.flat["recommended-latest"],
@@ -26,10 +26,22 @@ export default defineConfig([
     },
   },
   {
+    files: ["api/**/*.js", "vite.config.js", "eslint.config.js"],
+    extends: [js.configs.recommended],
+    languageOptions: {
+      ecmaVersion: "latest",
+      globals: globals.node,
+      parserOptions: {
+        sourceType: "module",
+      },
+    },
+  },
+  {
     files: ["**/*.test.{js,jsx}", "src/setupTests.js"],
     languageOptions: {
       globals: {
         ...globals.browser,
+        ...globals.node,
         ...globals.vitest,
       },
     },

@@ -11,15 +11,14 @@ vi.mock("./api/countries.js", async (importOriginal) => {
   return {
     ...actual,
     searchCountriesByName: vi.fn(),
-    getCountryByName: vi.fn(),
-    getCountriesByCallingCode: vi.fn(),
-    getCountriesByCurrency: vi.fn(),
+    getCountryDetailByName: vi.fn(),
   };
 });
 
 describe("Country Search Engine", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    countriesApi.clearClientCatalogCache();
   });
 
   it("renders the homepage search heading and input", () => {
@@ -28,11 +27,9 @@ describe("Country Search Engine", () => {
     expect(screen.getByPlaceholderText(/type any country name/i)).toBeInTheDocument();
   });
 
-  it("searches for countries and displays results", async () => {
+  it("debounces and displays country search results", async () => {
     const user = userEvent.setup();
-    countriesApi.searchCountriesByName.mockResolvedValue([
-      { cca2: "ID", name: { common: "Indonesia" } },
-    ]);
+    countriesApi.searchCountriesByName.mockResolvedValue([{ cca2: "ID", name: "Indonesia" }]);
 
     render(<App />);
     const input = screen.getByLabelText(/search country name/i);
@@ -42,19 +39,26 @@ describe("Country Search Engine", () => {
   });
 
   it("renders country details safely and ignores unsafe flag URLs", async () => {
-    countriesApi.getCountryByName.mockResolvedValueOnce({
-      name: { common: "Indonesia" },
-      altSpellings: ["ID", "Republic of Indonesia"],
-      flags: { png: "javascript:alert(1)", svg: "https://flagcdn.com/id.svg", alt: "Flag of Indonesia" },
-      idd: { root: "+6", suffixes: ["2"] },
-      currencies: { IDR: { name: "Indonesian rupiah" } },
-      latlng: [-5.0, 120.0],
-      capital: ["Jakarta"],
-      region: "Asia",
-      subregion: "South-Eastern Asia",
+    countriesApi.getCountryDetailByName.mockResolvedValueOnce({
+      country: {
+        cca2: "ID",
+        name: "Indonesia",
+        altSpellings: ["ID", "Republic of Indonesia"],
+        flag: {
+          png: "javascript:alert(1)",
+          svg: "https://flags.restcountries.com/v5/svg/id.svg",
+          alt: "Flag of Indonesia",
+        },
+        callingCodes: ["62"],
+        currencies: ["IDR"],
+        latlng: [-5.0, 120.0],
+        capital: ["Jakarta"],
+        region: "Asia",
+        subregion: "South-Eastern Asia",
+      },
+      callingCodeCountries: ["Indonesia"],
+      currencyCountries: ["Indonesia"],
     });
-    countriesApi.getCountriesByCallingCode.mockResolvedValueOnce(["Indonesia"]);
-    countriesApi.getCountriesByCurrency.mockResolvedValueOnce(["Indonesia"]);
 
     render(
       <MemoryRouter initialEntries={["/country/Indonesia"]}>
@@ -70,11 +74,11 @@ describe("Country Search Engine", () => {
     expect(screen.getByText("62")).toBeInTheDocument();
 
     const flagImg = screen.getByAltText("Flag of Indonesia");
-    expect(flagImg).toHaveAttribute("src", "https://flagcdn.com/id.svg");
+    expect(flagImg).toHaveAttribute("src", "https://flags.restcountries.com/v5/svg/id.svg");
   });
 
   it("shows an error fallback when a country cannot be loaded", async () => {
-    countriesApi.getCountryByName.mockRejectedValueOnce(new Error("Not found"));
+    countriesApi.getCountryDetailByName.mockRejectedValueOnce(new Error("Not found"));
 
     render(
       <MemoryRouter initialEntries={["/country/UnknownCountry"]}>
@@ -90,8 +94,8 @@ describe("Country Search Engine", () => {
   });
 
   it("validates HTTPS URLs strictly", () => {
-    expect(countriesApi.isSafeHttpsUrl("https://flagcdn.com/id.png")).toBe(true);
-    expect(countriesApi.isSafeHttpsUrl("http://flagcdn.com/id.png")).toBe(false);
+    expect(countriesApi.isSafeHttpsUrl("https://flags.restcountries.com/v5/w640/id.png")).toBe(true);
+    expect(countriesApi.isSafeHttpsUrl("http://flags.restcountries.com/v5/w640/id.png")).toBe(false);
     expect(countriesApi.isSafeHttpsUrl("javascript:alert(1)")).toBe(false);
     expect(countriesApi.isSafeHttpsUrl("data:text/html,<script>alert(1)</script>")).toBe(false);
     expect(countriesApi.isSafeHttpsUrl("")).toBe(false);

@@ -4,12 +4,18 @@ import { useNavigate, useParams } from "react-router";
 import IntersectIcon from "../assets/svg/Intersect.svg";
 import arrowLeft from "../assets/svg/akar-icons_arrow-left.svg";
 import InlineLoader from "../components/InlineLoader";
-import {
-  getCountriesByCallingCode,
-  getCountriesByCurrency,
-  getCountryByName,
-  isSafeHttpsUrl,
-} from "../api/countries";
+import { getCountryDetailByName, isSafeHttpsUrl } from "../api/countries";
+
+function getDetailErrorMessage(err) {
+  const status = err?.response?.status ?? err?.status;
+  if (status === 503) {
+    return "Server API key is not configured.";
+  }
+  if (status === 429) {
+    return "Rate limit reached. Please try again shortly.";
+  }
+  return "Country data not found.";
+}
 
 const Country = () => {
   const navigate = useNavigate();
@@ -33,40 +39,22 @@ const Country = () => {
       setCurrencyCountries([]);
 
       try {
-        const loadedCountry = await getCountryByName(countryName, controller.signal);
+        const result = await getCountryDetailByName(countryName, controller.signal);
         if (controller.signal.aborted) return;
 
-        setCountry(loadedCountry);
-
-        const rawCallingCode = loadedCountry.idd?.suffixes?.[0]
-          ? `${loadedCountry.idd.root ?? ""}${loadedCountry.idd.suffixes[0]}`.replace("+", "")
-          : "";
-        const firstCurrencyCode = loadedCountry.currencies
-          ? Object.keys(loadedCountry.currencies)[0]
-          : "";
-
-        const [callingResult, currencyResult] = await Promise.allSettled([
-          rawCallingCode
-            ? getCountriesByCallingCode(rawCallingCode, controller.signal)
-            : Promise.resolve([]),
-          firstCurrencyCode
-            ? getCountriesByCurrency(firstCurrencyCode, controller.signal)
-            : Promise.resolve([]),
-        ]);
-
-        if (controller.signal.aborted) return;
-
-        if (callingResult.status === "fulfilled") {
-          setCallingCodeCountries(callingResult.value);
-        }
-        if (currencyResult.status === "fulfilled") {
-          setCurrencyCountries(currencyResult.value);
-        }
+        setCountry(result.country);
+        setCallingCodeCountries(result.callingCodeCountries);
+        setCurrencyCountries(result.currencyCountries);
       } catch (err) {
-        if (axios.isCancel(err) || err.name === "CanceledError" || controller.signal.aborted) {
+        if (
+          axios.isCancel(err) ||
+          err?.name === "CanceledError" ||
+          err?.name === "AbortError" ||
+          controller.signal.aborted
+        ) {
           return;
         }
-        setError("Country data not found.");
+        setError(getDetailErrorMessage(err));
       } finally {
         if (!controller.signal.aborted) {
           setLoading(false);
@@ -102,23 +90,25 @@ const Country = () => {
   }
 
   const altSpellings = Array.isArray(country.altSpellings) ? country.altSpellings : [];
-  const flagSrc = isSafeHttpsUrl(country.flags?.png)
-    ? country.flags.png
-    : isSafeHttpsUrl(country.flags?.svg)
-      ? country.flags.svg
+  const flagSrc = isSafeHttpsUrl(country.flag?.png)
+    ? country.flag.png
+    : isSafeHttpsUrl(country.flag?.svg)
+      ? country.flag.svg
       : null;
-  const flagAlt = country.flags?.alt || `${country.name?.common ?? "Country"} flag`;
-  const callingCode = country.idd?.suffixes?.[0]
-    ? `${country.idd.root ?? ""}${country.idd.suffixes[0]}`.replace("+", "")
-    : "N/A";
-  const currency = country.currencies ? Object.keys(country.currencies).join(", ") : "N/A";
+  const flagAlt = country.flag?.alt || `${country.name} flag`;
+  const callingCode = country.callingCodes?.[0] || "N/A";
+  const currency =
+    Array.isArray(country.currencies) && country.currencies.length > 0
+      ? country.currencies.join(", ")
+      : "N/A";
   const latLong =
     Array.isArray(country.latlng) && country.latlng.length >= 2
       ? `${country.latlng[0].toFixed(1)}, ${country.latlng[1].toFixed(1)}`
       : "N/A";
-  const capital = Array.isArray(country.capital)
-    ? country.capital.join(", ")
-    : country.capital || "N/A";
+  const capital =
+    Array.isArray(country.capital) && country.capital.length > 0
+      ? country.capital.join(", ")
+      : "N/A";
 
   return (
     <div className="container mx-auto px-4 py-10 relative min-h-screen bg-gradient-to-b from-white to-gray-100">
@@ -135,7 +125,7 @@ const Country = () => {
 
       <div className="flex flex-wrap items-center gap-4 mb-6">
         <h1 className="text-4xl lg:text-6xl font-bold text-gray-800 tracking-tight">
-          {country.name?.common}
+          {country.name}
         </h1>
         {flagSrc && (
           <img className="w-14 h-10 rounded-md shadow object-cover" src={flagSrc} alt={flagAlt} />
