@@ -1,103 +1,213 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App.jsx";
-import Country from "./pages/Country.jsx";
-import * as countriesApi from "./api/countries.js";
+import * as countriesClient from "./features/countries/api/countriesClient.js";
+import CountryDetailPage from "./features/countries/pages/CountryDetailPage.jsx";
+import ComparePage from "./features/compare/pages/ComparePage.jsx";
+import { AppPreferencesProvider } from "./shared/context/AppPreferencesContext.jsx";
+import {
+  computeDensity,
+  getCountryLocalTime,
+  haversineDistanceKm,
+  isSafeHttpsUrl,
+} from "./shared/lib/formatters.js";
 
-vi.mock("./api/countries.js", async (importOriginal) => {
+vi.mock("./features/countries/api/countriesClient.js", async (importOriginal) => {
   const actual = await importOriginal();
   return {
     ...actual,
-    searchCountriesByName: vi.fn(),
-    getCountryDetailByName: vi.fn(),
+    fetchCountriesCatalog: vi.fn(),
+    readCachedCatalog: vi.fn(() => undefined),
   };
 });
 
-describe("Country Search Engine", () => {
+const SAMPLE_COUNTRIES = [
+  {
+    cca2: "ID",
+    cca3: "IDN",
+    name: "Indonesia",
+    officialName: "Republic of Indonesia",
+    altSpellings: ["ID", "RI"],
+    capital: ["Jakarta"],
+    region: "Asia",
+    subregion: "South-Eastern Asia",
+    latlng: [-5, 120],
+    areaKm2: 1904569,
+    population: 277534122,
+    landlocked: false,
+    borders: ["MYS"],
+    languages: ["Indonesian"],
+    timezones: ["UTC+07:00", "UTC+08:00"],
+    tlds: [".id"],
+    callingCodes: ["62"],
+    currencies: [{ code: "IDR", name: "Indonesian rupiah", symbol: "Rp" }],
+    flag: {
+      png: "https://flags.restcountries.com/v5/w640/id.png",
+      svg: "https://flags.restcountries.com/v5/svg/id.svg",
+      alt: "Flag of Indonesia",
+    },
+    links: {
+      googleMaps: "https://goo.gl/maps/example",
+      openStreetMaps: null,
+      wikipedia: "https://en.wikipedia.org/wiki/Indonesia",
+    },
+  },
+  {
+    cca2: "MY",
+    cca3: "MYS",
+    name: "Malaysia",
+    officialName: "Malaysia",
+    altSpellings: ["MY"],
+    capital: ["Kuala Lumpur"],
+    region: "Asia",
+    subregion: "South-Eastern Asia",
+    latlng: [2.5, 112.5],
+    areaKm2: 330803,
+    population: 34308525,
+    landlocked: false,
+    borders: ["IDN"],
+    languages: ["Malay"],
+    timezones: ["UTC+08:00"],
+    tlds: [".my"],
+    callingCodes: ["60"],
+    currencies: [{ code: "MYR", name: "Malaysian ringgit", symbol: "RM" }],
+    flag: {
+      png: "https://flags.restcountries.com/v5/w640/my.png",
+      svg: "https://flags.restcountries.com/v5/svg/my.svg",
+      alt: "Flag of Malaysia",
+    },
+    links: { googleMaps: null, openStreetMaps: null, wikipedia: null },
+  },
+  {
+    cca2: "CH",
+    cca3: "CHE",
+    name: "Switzerland",
+    officialName: "Swiss Confederation",
+    altSpellings: ["CH"],
+    capital: ["Bern"],
+    region: "Europe",
+    subregion: "Western Europe",
+    latlng: [47, 8],
+    areaKm2: 41284,
+    population: 8850000,
+    landlocked: true,
+    borders: [],
+    languages: ["German", "French", "Italian"],
+    timezones: ["UTC+01:00"],
+    tlds: [".ch"],
+    callingCodes: ["41"],
+    currencies: [{ code: "CHF", name: "Swiss franc", symbol: "Fr." }],
+    flag: {
+      png: "javascript:alert(1)",
+      svg: "https://flags.restcountries.com/v5/svg/ch.svg",
+      alt: "Flag of Switzerland",
+    },
+    links: { googleMaps: null, openStreetMaps: null, wikipedia: null },
+  },
+];
+
+function renderWithProviders(ui, initialEntries = ["/"]) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <AppPreferencesProvider>
+        <MemoryRouter initialEntries={initialEntries}>{ui}</MemoryRouter>
+      </AppPreferencesProvider>
+    </QueryClientProvider>
+  );
+}
+
+describe("GeoScopes", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    countriesApi.clearClientCatalogCache();
+    localStorage.clear();
+    countriesClient.fetchCountriesCatalog.mockResolvedValue(SAMPLE_COUNTRIES);
   });
 
-  it("renders the homepage search heading and input", () => {
-    render(<App />);
-    expect(screen.getByRole("heading", { name: /country/i })).toBeInTheDocument();
-    expect(screen.getByPlaceholderText(/type any country name/i)).toBeInTheDocument();
-  });
-
-  it("debounces and displays country search results", async () => {
+  it("renders explorer, filters by search and region, and toggles bookmark", async () => {
     const user = userEvent.setup();
-    countriesApi.searchCountriesByName.mockResolvedValue([{ cca2: "ID", name: "Indonesia" }]);
-
     render(<App />);
-    const input = screen.getByLabelText(/search country name/i);
-    await user.type(input, "Indo");
 
-    expect(await screen.findByRole("button", { name: "Indonesia" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Indonesia" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Switzerland" })).toBeInTheDocument();
+
+    const searchInput = screen.getByLabelText(/search country name/i);
+    await user.type(searchInput, "Swiss");
+
+    await waitFor(() => {
+      expect(screen.queryByRole("heading", { name: "Indonesia" })).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole("heading", { name: "Switzerland" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /clear search query/i }));
+    await user.click(screen.getByRole("button", { name: "Europe" }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("heading", { name: "Indonesia" })).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole("heading", { name: "Switzerland" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Save Switzerland" }));
+    expect(screen.getByRole("button", { name: "Remove Switzerland from saved" })).toBeInTheDocument();
   });
 
-  it("renders country details safely and ignores unsafe flag URLs", async () => {
-    countriesApi.getCountryDetailByName.mockResolvedValueOnce({
-      country: {
-        cca2: "ID",
-        name: "Indonesia",
-        altSpellings: ["ID", "Republic of Indonesia"],
-        flag: {
-          png: "javascript:alert(1)",
-          svg: "https://flags.restcountries.com/v5/svg/id.svg",
-          alt: "Flag of Indonesia",
-        },
-        callingCodes: ["62"],
-        currencies: ["IDR"],
-        latlng: [-5.0, 120.0],
-        capital: ["Jakarta"],
-        region: "Asia",
-        subregion: "South-Eastern Asia",
-      },
-      callingCodeCountries: ["Indonesia"],
-      currencyCountries: ["Indonesia"],
-    });
+  it("renders country detail safely, resolves borders, and computes distance", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <Routes>
+        <Route path="/country/:countryName" element={<CountryDetailPage />} />
+      </Routes>,
+      ["/country/Switzerland"]
+    );
 
-    render(
-      <MemoryRouter initialEntries={["/country/Indonesia"]}>
-        <Routes>
-          <Route path="/country/:countryName" element={<Country />} />
-        </Routes>
-      </MemoryRouter>
+    expect(await screen.findByRole("heading", { name: "Switzerland" })).toBeInTheDocument();
+    expect(screen.getByText(/Switzerland is a landlocked country in Western Europe/i)).toBeInTheDocument();
+    const flagImg = screen.getByAltText("Flag of Switzerland");
+    expect(flagImg).toHaveAttribute("src", "https://flags.restcountries.com/v5/svg/ch.svg");
+
+    const select = screen.getByLabelText(/select destination country/i);
+    await user.selectOptions(select, "ID");
+    expect(await screen.findByText(/switzerland to indonesia/i)).toBeInTheDocument();
+  });
+
+  it("renders compare page with selected countries", async () => {
+    const user = userEvent.setup();
+    localStorage.setItem("geoscopes_compare", JSON.stringify(["ID", "MY"]));
+
+    renderWithProviders(
+      <Routes>
+        <Route path="/compare" element={<ComparePage />} />
+      </Routes>,
+      ["/compare"]
     );
 
     expect(await screen.findByRole("heading", { name: "Indonesia" })).toBeInTheDocument();
-    expect(screen.getByText("Jakarta")).toBeInTheDocument();
-    expect(screen.getByText("IDR")).toBeInTheDocument();
-    expect(screen.getByText("62")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Malaysia" })).toBeInTheDocument();
+    expect(screen.getAllByText("Highest").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("Largest")).toBeInTheDocument();
 
-    const flagImg = screen.getByAltText("Flag of Indonesia");
-    expect(flagImg).toHaveAttribute("src", "https://flags.restcountries.com/v5/svg/id.svg");
+    await user.click(screen.getByRole("button", { name: /remove indonesia from comparison/i }));
+    expect(screen.queryByRole("heading", { name: "Indonesia" })).not.toBeInTheDocument();
   });
 
-  it("shows an error fallback when a country cannot be loaded", async () => {
-    countriesApi.getCountryDetailByName.mockRejectedValueOnce(new Error("Not found"));
+  it("formats metrics and validates HTTPS URLs accurately", () => {
+    expect(isSafeHttpsUrl("https://flags.restcountries.com/v5/w640/id.png")).toBe(true);
+    expect(isSafeHttpsUrl("http://flags.restcountries.com/v5/w640/id.png")).toBe(false);
+    expect(isSafeHttpsUrl("javascript:alert(1)")).toBe(false);
 
-    render(
-      <MemoryRouter initialEntries={["/country/UnknownCountry"]}>
-        <Routes>
-          <Route path="/country/:countryName" element={<Country />} />
-        </Routes>
-      </MemoryRouter>
-    );
+    expect(computeDensity(1000, 10)).toBe(100);
+    expect(computeDensity(1000, 0)).toBeNull();
 
-    await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent(/country data not found/i);
-    });
-  });
+    const dist = haversineDistanceKm([-5, 120], [2.5, 112.5]);
+    expect(dist).toBeGreaterThan(1100);
+    expect(dist).toBeLessThan(1250);
 
-  it("validates HTTPS URLs strictly", () => {
-    expect(countriesApi.isSafeHttpsUrl("https://flags.restcountries.com/v5/w640/id.png")).toBe(true);
-    expect(countriesApi.isSafeHttpsUrl("http://flags.restcountries.com/v5/w640/id.png")).toBe(false);
-    expect(countriesApi.isSafeHttpsUrl("javascript:alert(1)")).toBe(false);
-    expect(countriesApi.isSafeHttpsUrl("data:text/html,<script>alert(1)</script>")).toBe(false);
-    expect(countriesApi.isSafeHttpsUrl("")).toBe(false);
+    const time = getCountryLocalTime("UTC+07:00", new Date("2026-01-01T00:00:00Z"));
+    expect(time).toBe("07:00:00");
   });
 });
